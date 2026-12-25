@@ -50,11 +50,14 @@
 
       this.pivots = [];
       this.panelMeshes = [];
-      this.paperMats = [];
+      this.paperFrontMat = null;
       this.tools = {};
-      this.particles3D = [];
+      this.particlePool = [];
+      this.particleCursor = 0;
       this.hoveringSutra = false;
       this.pointerDownOnBook = false;
+      this.pendingRepairMove = null;
+      this.lastFrameTime = 0;
       this.lastHitWorld = null;
       this.lastHitNormal = null;
       this.pointerVel = { x: 0, z: 0 };
@@ -97,8 +100,12 @@
         this.lastPortrait = this.isPortrait();
         this.lastAspect = w / h;
 
-        this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.renderer = new THREE.WebGLRenderer({
+          antialias: true,
+          alpha: false,
+          powerPreference: "high-performance"
+        });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
         this.renderer.setSize(w, h);
         this.renderer.shadowMap.enabled = true;
         this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -111,6 +118,7 @@
         this.buildDeskAndProps();
         this.buildAccordionBook();
         this.build3DTools();
+        this.buildParticlePool();
         this.bindEvents();
         this.setLightingMode("warm");
         this.setMode("repair");
@@ -149,8 +157,8 @@
       this.keyLight = new THREE.SpotLight(0xffe9c2, 1.95, 28, Math.PI / 3.2, 0.48, 1.15);
       this.keyLight.position.set(3.8, 6.8, 4.2);
       this.keyLight.castShadow = true;
-      this.keyLight.shadow.mapSize.width = 2048;
-      this.keyLight.shadow.mapSize.height = 2048;
+      this.keyLight.shadow.mapSize.width = 1024;
+      this.keyLight.shadow.mapSize.height = 1024;
       this.keyLight.shadow.bias = -0.0006;
       this.scene.add(this.keyLight);
 
@@ -251,12 +259,14 @@
       this.liveTexture.encoding = THREE.sRGBEncoding;
       this.liveTexture.minFilter = THREE.LinearFilter;
       this.liveTexture.magFilter = THREE.LinearFilter;
+      this.liveTexture.generateMipmaps = false;
 
       const normalTex = new THREE.Texture();
       if (texData.paperNormal) {
         const nImg = new Image();
         nImg.onload = () => {
           normalTex.image = nImg;
+          normalTex.wrapS = normalTex.wrapT = THREE.RepeatWrapping;
           normalTex.needsUpdate = true;
         };
         nImg.src = texData.paperNormal;
@@ -271,13 +281,21 @@
       const brocadeMat = new THREE.MeshStandardMaterial({ map: brocadeTex, roughness: 0.78, metalness: 0.08 });
       const coverWoodMat = new THREE.MeshStandardMaterial({ color: 0x3b281c, roughness: 0.62, metalness: 0.08 });
 
+      // Single shared front material + texture across all 6 accordion panels (6x less GPU upload!)
+      this.paperFrontMat = new THREE.MeshStandardMaterial({
+        map: this.liveTexture,
+        normalMap: normalTex,
+        normalScale: new THREE.Vector2(0.36, 0.36),
+        roughness: 0.88,
+        metalness: 0.01
+      });
+
       this.bookRoot = new THREE.Group();
       this.scene.add(this.bookRoot);
 
       let parent = this.bookRoot;
       this.pivots = [];
       this.panelMeshes = [];
-      this.paperMats = [];
 
       for (let i = 0; i < PANELS; i++) {
         const pivot = new THREE.Group();
@@ -285,23 +303,21 @@
         parent.add(pivot);
         this.pivots.push(pivot);
 
-        const sliceTex = this.liveTexture.clone();
-        sliceTex.needsUpdate = true;
-        sliceTex.repeat.set(1 / PANELS, 1);
-        sliceTex.offset.set(i / PANELS, 0);
-
-        const frontMat = new THREE.MeshStandardMaterial({
-          map: sliceTex,
-          normalMap: normalTex,
-          normalScale: new THREE.Vector2(0.65, 0.65),
-          roughness: 0.88,
-          metalness: 0.01
-        });
-        this.paperMats.push({ mat: frontMat, tex: sliceTex });
+        const geom = new THREE.BoxGeometry(PANEL_W, PANEL_H, PAPER_THICK);
+        const uvAttr = geom.attributes.uv;
+        const normAttr = geom.attributes.normal;
+        const u0 = i / PANELS;
+        const u1 = (i + 1) / PANELS;
+        for (let v = 0; v < uvAttr.count; v++) {
+          if (normAttr.getZ(v) > 0.5) {
+            uvAttr.setX(v, u0 + uvAttr.getX(v) * (u1 - u0));
+          }
+        }
+        uvAttr.needsUpdate = true;
 
         const mesh = new THREE.Mesh(
-          new THREE.BoxGeometry(PANEL_W, PANEL_H, PAPER_THICK),
-          [edgePaperMat, edgePaperMat, edgePaperMat, edgePaperMat, frontMat, backPaperMat]
+          geom,
+          [edgePaperMat, edgePaperMat, edgePaperMat, edgePaperMat, this.paperFrontMat, backPaperMat]
         );
         mesh.position.set(PANEL_W / 2, 0, 0);
         mesh.castShadow = true;
@@ -429,32 +445,64 @@
       });
     }
 
+    buildParticlePool() {
+      const THREE = window.THREE;
+      const sharedGeo = new THREE.SphereGeometry(1, 6, 6);
+      this.particlePool = [];
+      for (let i = 0; i < 48; i++) {
+        const mat = new THREE.MeshBasicMaterial({ color: 0xd2bd98, transparent: true, opacity: 0 });
+        const mesh = new THREE.Mesh(sharedGeo, mat);
+        mesh.visible = false;
+        this.scene.add(mesh);
+        this.particlePool.push({
+          mesh,
+          active: false,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          life: 0,
+          maxOpacity: 0.8
+        });
+      }
+    }
+
     emit3DParticle(cx, cy, kind) {
-      if (!this.scene || this.particles3D.length > 72) return;
+      if (!this.scene || !this.particlePool.length) return;
       const worldPt = this.canvasToWorld(cx, cy);
       if (!worldPt) return;
-      const THREE = window.THREE;
       const color = kind === "mist" ? 0xeaf6f4 : kind === "gold" ? 0xf0c96d : 0xd2bd98;
       const size = kind === "mist" ? 0.055 : kind === "gold" ? 0.036 : 0.028;
+      const maxOpacity = kind === "mist" ? 0.42 : 0.85;
       const count = kind === "mist" ? 2 : 1;
       for (let i = 0; i < count; i++) {
-        const mesh = new THREE.Mesh(
-          new THREE.SphereGeometry(size, 6, 6),
-          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: kind === "mist" ? 0.42 : 0.85 })
-        );
-        mesh.position.set(
+        let slot = null;
+        for (let k = 0; k < this.particlePool.length; k++) {
+          const idx = (this.particleCursor + k) % this.particlePool.length;
+          if (!this.particlePool[idx].active) {
+            slot = this.particlePool[idx];
+            this.particleCursor = (idx + 1) % this.particlePool.length;
+            break;
+          }
+        }
+        if (!slot) {
+          slot = this.particlePool[this.particleCursor];
+          this.particleCursor = (this.particleCursor + 1) % this.particlePool.length;
+        }
+        slot.active = true;
+        slot.life = 1.0;
+        slot.maxOpacity = maxOpacity;
+        slot.vx = (Math.random() - 0.5) * 0.012;
+        slot.vy = kind === "mist" ? 0.008 + Math.random() * 0.012 : 0.014 + Math.random() * 0.016;
+        slot.vz = (Math.random() - 0.5) * 0.012;
+        slot.mesh.position.set(
           worldPt.x + (Math.random() - 0.5) * 0.36,
           worldPt.y + 0.08,
           worldPt.z + (Math.random() - 0.5) * 0.28
         );
-        this.scene.add(mesh);
-        this.particles3D.push({
-          mesh,
-          vx: (Math.random() - 0.5) * 0.012,
-          vy: kind === "mist" ? 0.008 + Math.random() * 0.012 : 0.014 + Math.random() * 0.016,
-          vz: (Math.random() - 0.5) * 0.012,
-          life: 1.0
-        });
+        slot.mesh.scale.setScalar(size);
+        slot.mesh.material.color.setHex(color);
+        slot.mesh.material.opacity = maxOpacity;
+        slot.mesh.visible = true;
       }
     }
 
@@ -532,6 +580,7 @@
         this.renderer.domElement.style.cursor = "default";
       } else {
         this.repairZoomed = false;
+        this.pendingRepairMove = null;
         this.toolAnchor.visible = false;
         this.targetFoldOpen = 0.62;
         this.orbit.tTheta = 0.36;
@@ -556,21 +605,21 @@
         this.keyLight.intensity = 2.65;
         this.keyLight.position.set(-6.0, 1.15, 2.1);
         this.rimLight.intensity = 0.25;
-        this.paperMats.forEach(({ mat }) => mat.normalScale.set(0.92, 0.92));
+        if (this.paperFrontMat) this.paperFrontMat.normalScale.set(0.92, 0.92);
       } else if (mode === "day") {
         this.hemiLight.intensity = 0.88;
         this.keyLight.color.setHex(0xfffaf2);
         this.keyLight.intensity = 1.25;
         this.keyLight.position.set(2.2, 7.2, 4.8);
         this.rimLight.intensity = 0.55;
-        this.paperMats.forEach(({ mat }) => mat.normalScale.set(0.24, 0.24));
+        if (this.paperFrontMat) this.paperFrontMat.normalScale.set(0.24, 0.24);
       } else {
         this.hemiLight.intensity = 0.58;
         this.keyLight.color.setHex(0xffe9c2);
         this.keyLight.intensity = 1.92;
         this.keyLight.position.set(3.8, 6.8, 4.2);
         this.rimLight.intensity = 0.42;
-        this.paperMats.forEach(({ mat }) => mat.normalScale.set(0.36, 0.36));
+        if (this.paperFrontMat) this.paperFrontMat.normalScale.set(0.36, 0.36);
       }
     }
 
@@ -592,8 +641,8 @@
         const hit = hits[0];
         const pi = hit.object.userData.panelIndex;
         if (pi !== undefined && hit.uv) {
-          // BoxGeometry front face UV maps [0..1] across panel width
-          const cx = ((pi + hit.uv.x) / PANELS) * 1200;
+          // BoxGeometry front-face UVs are already remapped into global [0..1] atlas coordinates
+          const cx = hit.uv.x * 1200;
           const cy = (1 - hit.uv.y) * 760;
           return { point: hit.point, cx, cy };
         }
@@ -702,21 +751,8 @@
         if (this.mode === "repair") {
           const isTouch = e.pointerType === "touch";
           if (isTouch && !this.pointerDownOnBook) return;
-          const hit = this.raycastBook(e.clientX, e.clientY, isTouch);
-          if (hit) {
-            this.hoveringSutra = true;
-            this.toolLingerUntil = performance.now() + 450;
-            if (this.lastHitWorld) {
-              this.pointerVel.x = hit.point.x - this.lastHitWorld.x;
-              this.pointerVel.z = hit.point.z - this.lastHitWorld.z;
-            }
-            this.lastHitWorld = hit.point.clone();
-            if (!isTouch) dom.style.cursor = "none";
-            this.workbench.interactAt(hit.cx, hit.cy, false, this.pointerDownOnBook, isTouch);
-          } else if (!isTouch) {
-            this.hoveringSutra = false;
-            dom.style.cursor = "grab";
-          }
+          // Coalesce high-frequency pointermove events to 1 raycast + canvas stroke per animation frame
+          this.pendingRepairMove = { x: e.clientX, y: e.clientY, isTouch };
         }
       });
 
@@ -728,6 +764,7 @@
         if (this.activePointers.size === 0) {
           this.pointerDownOnBook = false;
           this.orbit.dragging = false;
+          this.pendingRepairMove = null;
           if (e.pointerType === "touch") {
             this.hoveringSutra = false;
           }
@@ -842,41 +879,66 @@
       this.rafId = requestAnimationFrame(this.animate);
       if (this.failed) return;
 
-      // 1. Refresh offscreen restoration canvas and sync into Three.js live texture
-      this.workbench.updateFrame(now);
-      if (this.liveTexture) {
-        this.liveTexture.needsUpdate = true;
-        this.paperMats.forEach(({ tex }) => { tex.needsUpdate = true; });
+      const dt = Math.min(0.05, Math.max(0.001, (now - (this.lastFrameTime || now)) / 1000));
+      this.lastFrameTime = now;
+      const dtScale = dt * 60;
+
+      // 0. Process coalesced pointermove at most once per frame
+      if (this.mode === "repair" && this.pendingRepairMove) {
+        const mv = this.pendingRepairMove;
+        this.pendingRepairMove = null;
+        const hit = this.raycastBook(mv.x, mv.y, mv.isTouch);
+        if (hit) {
+          this.hoveringSutra = true;
+          this.toolLingerUntil = now + 450;
+          if (this.lastHitWorld) {
+            this.pointerVel.x = hit.point.x - this.lastHitWorld.x;
+            this.pointerVel.z = hit.point.z - this.lastHitWorld.z;
+          }
+          this.lastHitWorld = hit.point.clone();
+          if (!mv.isTouch) this.renderer.domElement.style.cursor = "none";
+          this.workbench.interactAt(hit.cx, hit.cy, false, this.pointerDownOnBook, mv.isTouch);
+        } else if (!mv.isTouch) {
+          this.hoveringSutra = false;
+          this.renderer.domElement.style.cursor = "grab";
+        }
       }
 
-      // 2. Smoothly damp camera, fold, and book pose
-      if (this.mode === "inspect" && this.autoSpin && !this.orbit.dragging) {
-        this.orbit.tTheta += 0.0045;
+      // 1. Refresh offscreen restoration canvas on demand and upload ONE shared texture only when changed
+      const textureChanged = this.workbench.updateFrame(now);
+      if (textureChanged && this.liveTexture) {
+        this.liveTexture.needsUpdate = true;
       }
-      this.orbit.theta += (this.orbit.tTheta - this.orbit.theta) * 0.08;
-      this.orbit.phi += (this.orbit.tPhi - this.orbit.phi) * 0.08;
-      this.orbit.radius += (this.orbit.tRadius - this.orbit.radius) * 0.08;
-      this.orbit.targetY += (this.orbit.tTargetY - this.orbit.targetY) * 0.08;
-      this.foldOpen += (this.targetFoldOpen - this.foldOpen) * 0.08;
-      this.bookPose.rx += (this.bookPose.tRx - this.bookPose.rx) * 0.08;
-      this.bookPose.y += (this.bookPose.tY - this.bookPose.y) * 0.08;
+
+      // 2. Frame-rate-independent smooth damping for camera, fold, and book pose
+      if (this.mode === "inspect" && this.autoSpin && !this.orbit.dragging) {
+        this.orbit.tTheta += 0.27 * dt;
+      }
+      const k = 1 - Math.exp(-9.5 * dt);
+      this.orbit.theta += (this.orbit.tTheta - this.orbit.theta) * k;
+      this.orbit.phi += (this.orbit.tPhi - this.orbit.phi) * k;
+      this.orbit.radius += (this.orbit.tRadius - this.orbit.radius) * k;
+      this.orbit.targetY += (this.orbit.tTargetY - this.orbit.targetY) * k;
+      this.foldOpen += (this.targetFoldOpen - this.foldOpen) * k;
+      this.bookPose.rx += (this.bookPose.tRx - this.bookPose.rx) * k;
+      this.bookPose.y += (this.bookPose.tY - this.bookPose.y) * k;
 
       this.applyFoldAndBuckle(this.foldOpen);
       this.updateToolVisual();
 
-      // 3. Update 3D particles
-      for (let i = this.particles3D.length - 1; i >= 0; i--) {
-        const p = this.particles3D[i];
-        p.mesh.position.x += p.vx;
-        p.mesh.position.y += p.vy;
-        p.mesh.position.z += p.vz;
-        p.life -= 0.025;
-        p.mesh.material.opacity = Math.max(0, p.life * 0.8);
+      // 3. Update pooled 3D particles (zero GC allocations)
+      for (let i = 0; i < this.particlePool.length; i++) {
+        const p = this.particlePool[i];
+        if (!p.active) continue;
+        p.mesh.position.x += p.vx * dtScale;
+        p.mesh.position.y += p.vy * dtScale;
+        p.mesh.position.z += p.vz * dtScale;
+        p.life -= 0.025 * dtScale;
         if (p.life <= 0) {
-          this.scene.remove(p.mesh);
-          p.mesh.geometry.dispose();
-          p.mesh.material.dispose();
-          this.particles3D.splice(i, 1);
+          p.active = false;
+          p.mesh.visible = false;
+        } else {
+          p.mesh.material.opacity = Math.max(0, p.life * p.maxOpacity);
         }
       }
 
