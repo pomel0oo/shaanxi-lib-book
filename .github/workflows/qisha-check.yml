@@ -1,0 +1,29 @@
+name: Check Qisha frames
+on:
+  push:
+    branches: [film/qisha-90s]
+    paths: ['.github/workflows/qisha-check.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Qisha-1080p
+          run-id: 51747626860
+          github-token: ${{ github.token }}
+      - name: Review book geometry, title placement and Chinese type at thumbnail size
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y ffmpeg >/dev/null
+          ffmpeg -v error -i Qisha.mp4 -vf "select='eq(mod(n,150),69)',scale=320:180,tile=3x6" -frames:v 1 -q:v 7 contact.jpg
+          echo QISHA_START
+          base64 -w 4096 contact.jpg
+          echo QISHA_END
+      - name: Check for black frames, long freezes and decode errors
+        run: |
+          ffmpeg -hide_banner -xerror -i Qisha.mp4 -vf "scale=640:360,blackdetect=d=0.5:pix_th=0.06,freezedetect=d=4:n=-54dB" -an -f null -
