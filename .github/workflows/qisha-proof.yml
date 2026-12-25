@@ -1,0 +1,37 @@
+name: Qisha composition proof
+on:
+  push:
+    branches: [film/qisha-90s]
+    paths: ['.github/workflows/qisha-proof.yml']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Type and video check tools
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=12 install -y -qq fonts-noto-cjk ffmpeg > /dev/null
+      - name: Render one frame from each caption
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('film/make.cjs')
+          s=p.read_text().replace("const f=useCurrentFrame(),","const f=useCurrentFrame()*150+95,")
+          s=s.replace("if(part>=0)flags.push('--frames='+part*450+'-'+(part*450+449));","flags.push('--frames=0-17');")
+          p.write_text(s)
+          PY
+          node film/make.cjs 1
+      - name: Thumbnail check
+        run: |
+          ffmpeg -v error -i film/out/1.mp4 -vf "scale=320:180,tile=3x6" -frames:v 1 -q:v 7 contact.jpg
+          echo QISHA_START
+          base64 -w 4096 contact.jpg
+          echo QISHA_END
