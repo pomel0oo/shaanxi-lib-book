@@ -18,9 +18,9 @@
         <span>碛砂重光</span>
         <span class="seal-badge tall">善本</span>
       </h1>
-      <p class="curtain-subtitle">南宋刻元补明递修本 · 古籍数字修复工坊</p>
+      <p class="curtain-subtitle">南宋刻元补明递修本 · 立体古籍修复案台</p>
       <p class="curtain-provenance">
-        《碛砂藏》始刻于南宋平江府碛砂延圣院，历经元明递修，二十世纪初现身西安卧龙寺，现珍藏于陕西省图书馆，入选首批《国家珍贵古籍名录》。请您化身古籍修复师，亲历拂尘、润湿、补缺、压平钤印四重匠心，护一卷典籍重光。
+        《碛砂藏》始刻于南宋平江府碛砂延圣院，历经元明递修，二十世纪初现身西安卧龙寺，现珍藏于陕西省图书馆，入选首批《国家珍贵古籍名录》。请于立体红木修复案台上执起排笔、喷壶、竹镊与寿山石印，亲历四重修复匠心，随时切换「3D 自由观摩」细赏宋锦书衣与竹帘纸纹。
       </p>
       <button id="curtain-enter-btn" type="button" class="curtain-enter-btn">净手入坊</button>
       <p class="curtain-hint">建议开启声音 · 细听羊毫扫尘、轻雾润纸与朱印落纸之声</p>
@@ -34,7 +34,7 @@
         <span class="seal-badge">善本</span>
         <div>
           <div class="brand-title">碛砂重光</div>
-          <div class="brand-sub">《碛砂藏》古籍数字修复工坊</div>
+          <div class="brand-sub">《碛砂藏》立体修复工坊</div>
         </div>
       </div>
 
@@ -46,6 +46,10 @@
       </nav>
 
       <div class="top-actions">
+        <div class="mode-switch" role="group" aria-label="观摩模式切换">
+          <button id="mode-repair-btn" type="button" class="mode-pill active">3D 案台修复</button>
+          <button id="mode-inspect-btn" type="button" class="mode-pill">3D 自由观摩</button>
+        </div>
         <button id="btn-audio" type="button" class="nav-btn">声景：开</button>
         <button id="btn-reset" type="button" class="nav-btn">重新修复</button>
         <button id="btn-bookmark" type="button" class="nav-btn primary-seal">守护纪念笺</button>
@@ -53,12 +57,39 @@
     </header>
 
     <main class="workbench-main">
-      <!-- 左侧修复案台 -->
-      <section class="mat-stage" aria-label="古籍修复案台">
-        <div class="canvas-holder">
-          <canvas id="restoration-canvas" width="1200" height="760"></canvas>
+      <!-- 左侧：统一 3D 立体修复案台与自由观摩舞台 -->
+      <section class="mat-stage" aria-label="立体古籍修复案台">
+        <div id="viewer-3d-stage" class="viewer-3d-stage">
+          <div id="viewer-3d-mount" class="viewer-3d-mount"></div>
+
+          <!-- 修复模式浮层 -->
+          <div id="repair-overlay" class="repair-overlay">
+            <div id="mat-hint-bar" class="mat-hint-bar">在立体经卷上轻扫拂尘 · 可随时点右侧「侧光鉴纸」观察竹帘纹</div>
+            <button id="btn-repair-raking" type="button" class="tb-btn raking-chip">侧光鉴纸</button>
+          </div>
+
+          <!-- 自由观摩模式浮层 -->
+          <div id="inspect-overlay" class="inspect-overlay hidden">
+            <div class="viewer-3d-tip">拖拽 360° 环视经卷 · 滚轮推近细看竹帘纸纹与宋锦签条</div>
+            <div class="viewer-3d-toolbar">
+              <div class="tb-group">
+                <span class="tb-label">展卷开合</span>
+                <input id="fold-slider" class="fold-slider" type="range" min="0" max="100" value="62" />
+              </div>
+              <div class="tb-group">
+                <button type="button" class="tb-btn" data-fold="0">合册封匣</button>
+                <button type="button" class="tb-btn active" data-fold="0.62">折扇立展</button>
+                <button type="button" class="tb-btn" data-fold="1">平铺细览</button>
+              </div>
+              <div class="tb-group">
+                <button type="button" class="tb-btn active" data-light="warm">馆藏暖光</button>
+                <button type="button" class="tb-btn" data-light="raking">侧光鉴帘纹</button>
+                <button type="button" class="tb-btn" data-light="day">清雅柔光</button>
+              </div>
+              <button id="btn-3d-spin" type="button" class="tb-btn">缓转观摩</button>
+            </div>
+          </div>
         </div>
-        <div id="mat-hint-bar" class="mat-hint-bar">请按住或轻扫经叶表面，拂去积尘与烟炱</div>
       </section>
 
       <!-- 右侧修复手记与工序控制栏 -->
@@ -70,7 +101,7 @@
 
         <h2 id="sidebar-step-title" class="sidebar-step-title">排笔拂尘</h2>
         <p id="sidebar-step-instruction" class="sidebar-step-instruction">
-          以软羊毫排笔顺着纸纹轻柔清扫，拂去百年积尘、浮灰与霉斑。
+          在 3D 案台上挥动「竹柄羊毫排笔」轻扫经叶，顺帘纹拂去百年积尘与烟炱。
         </p>
 
         <div class="progress-track" aria-label="当前工序进度">
@@ -90,7 +121,7 @@
         <div class="archive-card">
           <div class="archive-title">典籍小档</div>
           <div><strong>藏品：</strong>《碛砂藏》（陕西本）</div>
-          <div><strong>版本：</strong>南宋刻元补明递修本 · 经折装</div>
+          <div><strong>装帧：</strong>经折装 · 宋锦织锦护板</div>
           <div><strong>典藏：</strong>陕西省图书馆（国家珍贵古籍）</div>
           <div><strong>工艺：</strong>干揭法 · 湿度递进 · 竹纸溜口修补</div>
         </div>
@@ -134,7 +165,10 @@
             <div id="bm-blessing-chips" class="blessing-chips"></div>
           </div>
 
-          <button id="bm-export-btn" type="button" class="bm-export-btn">典藏纪念书签 PNG</button>
+          <div class="bm-action-pair">
+            <button id="bm-export-btn" type="button" class="bm-export-btn">典藏纪念书签 PNG</button>
+            <button id="bm-view-3d-btn" type="button" class="bm-3d-btn">3D 鉴赏重光经卷</button>
+          </div>
         </div>
 
         <div class="bm-preview">
@@ -149,10 +183,13 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- 经典脚本按序加载，双击即可离线体验 -->
+  <!-- 经典脚本按序加载，纯离线零跨域运行 -->
+  <script src="js/vendor/three.min.js"></script>
+  <script src="js/textures-data.js"></script>
   <script src="js/sutra-renderer.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/restoration.js"></script>
+  <script src="js/viewer-3d.js"></script>
   <script src="js/bookmark-export.js"></script>
   <script src="js/main.js"></script>
 </body>
