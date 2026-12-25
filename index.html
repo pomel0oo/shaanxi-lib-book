@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>碛砂重光 · 陕西省图书馆古籍数字修复工坊</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
@@ -50,9 +50,11 @@
           <button id="mode-repair-btn" type="button" class="mode-pill active">3D 案台修复</button>
           <button id="mode-inspect-btn" type="button" class="mode-pill">3D 自由观摩</button>
         </div>
-        <button id="btn-audio" type="button" class="nav-btn">声景：开</button>
-        <button id="btn-reset" type="button" class="nav-btn">重新修复</button>
-        <button id="btn-bookmark" type="button" class="nav-btn primary-seal">守护纪念笺</button>
+        <div class="top-util-btns">
+          <button id="btn-audio" type="button" class="nav-btn">声景：开</button>
+          <button id="btn-reset" type="button" class="nav-btn">重新修复</button>
+          <button id="btn-bookmark" type="button" class="nav-btn primary-seal">守护纪念笺</button>
+        </div>
       </div>
     </header>
 
@@ -65,12 +67,13 @@
           <!-- 修复模式浮层 -->
           <div id="repair-overlay" class="repair-overlay">
             <div id="mat-hint-bar" class="mat-hint-bar">在立体经卷上轻扫拂尘 · 可随时点右侧「侧光鉴纸」观察竹帘纹</div>
+            <button id="btn-repair-zoom" type="button" class="tb-btn raking-chip mobile-only-chip">放大细修</button>
             <button id="btn-repair-raking" type="button" class="tb-btn raking-chip">侧光鉴纸</button>
           </div>
 
           <!-- 自由观摩模式浮层 -->
           <div id="inspect-overlay" class="inspect-overlay hidden">
-            <div class="viewer-3d-tip">拖拽 360° 环视经卷 · 滚轮推近细看竹帘纸纹与宋锦签条</div>
+            <div class="viewer-3d-tip">拖拽 360° 环视经卷 · 滚轮或双指缩放细看竹帘纸纹与宋锦签条</div>
             <div class="viewer-3d-toolbar">
               <div class="tb-group">
                 <span class="tb-label">展卷开合</span>
@@ -96,6 +99,7 @@
       <aside class="sidebar">
         <div class="step-badge-row">
           <span id="sidebar-craft-tag" class="craft-tag">第一道工序</span>
+          <button id="btn-mobile-notes" type="button" class="mobile-notes-toggle" aria-expanded="false">修复手记 ▴</button>
           <span id="sidebar-percent" class="step-percent">0%</span>
         </div>
 
@@ -109,6 +113,7 @@
         </div>
 
         <div class="sidebar-action-row">
+          <button id="btn-touch-act" type="button" class="side-btn primary touch-act-btn">执笔拂尘</button>
           <button id="btn-auto-demo" type="button" class="side-btn primary">自动演示此步</button>
           <button id="btn-open-bm-side" type="button" class="side-btn seal" disabled>领取守护书签</button>
         </div>
