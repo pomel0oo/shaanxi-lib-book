@@ -1,0 +1,88 @@
+name: Final Qisha master
+on:
+  push:
+    branches: [film/qisha-90s]
+    paths: ['.github/workflows/qisha-final.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        shot: [0,1,2,3,4,5]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y -qq fonts-noto-cjk >/dev/null
+      - name: Relax accordion hinges from the free end so the paper stays above the felt
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('film/make.cjs')
+          s=p.read_text()
+          for old,new in [
+            ('57+2.5*i','57+2.5*(4-i)'),
+            ('200*(i+1)+(i<4?200:0)','200*(5-i)-(i<4?200:0)'),
+            ('200*(1+j)','200*(5-j)'),
+            ("'--frames='+part*450+'-'+(part*450+449)","'--frames='+ (900+75*${{ matrix.shot }}) +'-'+(974+75*${{ matrix.shot }})")
+          ]:
+            assert old in s,old
+            s=s.replace(old,new)
+          p.write_text(s)
+          PY
+          node film/make.cjs 2
+          mv film/out/2.mp4 bridge${{ matrix.shot }}.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bridge-${{ matrix.shot }}
+          path: bridge*.mp4
+          retention-days: 1
+          compression-level: 0
+  publish:
+    needs: repair
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bridge-*
+          merge-multiple: true
+          path: reels
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: reel-*
+          run-id: 51747626860
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: reels
+      - name: Assemble and check delivery master
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y -qq ffmpeg zbar-tools >/dev/null
+          mkdir delivery
+          for i in 0 1 bridge{0..5} 3 4 5; do echo "file 'reels/$i.mp4'" >> concat.txt; done
+          ffmpeg -v error -f concat -safe 0 -i concat.txt -i reels/score.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k -ar 48000 -movflags +faststart -metadata title="碛砂重光" delivery/Qisha.mp4
+          ffprobe -v error -show_entries stream=codec_name,duration,width,height,r_frame_rate,nb_frames -of json delivery/Qisha.mp4 | tee probe.json
+          python -c "import json; v,a=json.load(open('probe.json'))['streams']; assert v['width']==1920 and v['height']==1080 and v['r_frame_rate']=='30/1' and int(v['nb_frames'])==2700 and abs(float(v['duration'])-90)<.02 and abs(float(a['duration'])-90)<.05"
+          ffmpeg -v error -xerror -i delivery/Qisha.mp4 -vf "select='eq(mod(n,150),75)',scale=480:-1,tile=3x6" -frames:v 1 delivery/Overview.jpg
+          ffmpeg -hide_banner -i delivery/Qisha.mp4 -af volumedetect,silencedetect=n=-54dB:d=3 -vn -f null -
+          cp reels/Qisha.srt delivery/
+          ffmpeg -v error -ss 87 -i delivery/Qisha.mp4 -vf "crop=320:400:60:550,scale=960:-1:flags=neighbor" -frames:v 1 scan.png
+          zbarimg --quiet --raw scan.png || echo "QR inspection needed"
+          ffmpeg -v error -ss 35 -i delivery/Qisha.mp4 -t 10 -vf "fps=2,scale=320:180,tile=4x5" -frames:v 1 -q:v 6 check.jpg
+          echo QISHA_START
+          base64 -w 4096 check.jpg
+          echo QISHA_END
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qisha-Final-1080p
+          path: delivery/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
