@@ -5,10 +5,17 @@ on:
     paths: ['film/**']
 permissions:
   contents: read
+concurrency:
+  group: qisha-film-90s
+  cancel-in-progress: true
 jobs:
-  movie:
+  segment:
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 45
+    strategy:
+      fail-fast: true
+      matrix:
+        part: [0,1,2,3,4,5]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,17 +23,45 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk ffmpeg
-      - run: node film/make.cjs
-      - name: Verify output
+      - name: Install typefaces
         run: |
-          ffprobe -v error -show_entries stream=codec_name,duration,width,height,r_frame_rate,nb_frames film/out/Qisha.mp4
-          ffmpeg -loglevel error -i film/out/Qisha.mp4 -vf "fps=1/5:start_time=2,scale=480:-1,tile=3x6" -frames:v 1 film/out/Overview.jpg
-          ffmpeg -hide_banner -i film/out/Qisha.mp4 -af volumedetect -vn -f null -
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+      - name: Render 450 frames
+        run: node film/make.cjs ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         with:
-          name: Qisha-1080p
+          name: reel-${{ matrix.part }}
           path: film/out/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 30
+          retention-days: 1
+  master:
+    needs: segment
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: reel-*
+          merge-multiple: true
+          path: reels
+      - name: Assemble and check delivery master
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          mkdir delivery
+          for i in {0..5}; do echo "file 'reels/$i.mp4'" >> concat.txt; done
+          ffmpeg -v error -f concat -safe 0 -i concat.txt -i reels/score.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k -ar 48000 -movflags +faststart -metadata title="碛砂重光" delivery/Qisha.mp4
+          ffprobe -v error -show_entries stream=codec_name,duration,width,height,r_frame_rate,nb_frames -of json delivery/Qisha.mp4 | tee probe.json
+          python -c "import json; v,a=json.load(open('probe.json'))['streams']; assert v['width']==1920 and v['height']==1080 and v['r_frame_rate']=='30/1' and int(v['nb_frames'])==2700 and abs(float(v['duration'])-90)<.02 and abs(float(a['duration'])-90)<.05"
+          ffmpeg -v error -xerror -i delivery/Qisha.mp4 -vf "select='eq(mod(n,150),75)',scale=480:-1,tile=3x6" -frames:v 1 delivery/Overview.jpg
+          ffmpeg -hide_banner -i delivery/Qisha.mp4 -af volumedetect,silencedetect=n=-54dB:d=3 -vn -f null -
+          cp reels/Qisha.srt delivery/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qisha-1080p
+          path: delivery/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 60
