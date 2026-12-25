@@ -1,0 +1,74 @@
+name: Six A3 exhibition plates
+on:
+  push:
+    branches: [film/qisha-90s]
+    paths: ['catalogue/print.cjs', '.github/workflows/qisha-plates.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  print:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare print tools
+        working-directory: catalogue
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y -qq fonts-noto-cjk zbar-tools >/dev/null
+          npm install --no-fund --no-audit sharp@0.34.3 playwright@1.55.0
+          npx playwright install chromium --only-shell
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51753890634
+          name: Qisha-Originals
+          github-token: ${{ github.token }}
+          path: catalogue/shots
+      - name: Render and inspect six press plates
+        working-directory: catalogue
+        run: |
+          node print.cjs
+          for n in {1..6}; do
+            echo PLATE${n}_START
+            base64 -w 4096 review$n.jpg
+            echo PLATE${n}_END
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qisha-A3-300dpi
+          path: catalogue/delivery/*.jpg
+          compression-level: 0
+          retention-days: 90
+      - name: Prepare clean offline edition
+        run: |
+          mkdir -p offline/js/vendor offline/css
+          cp index.html offline/
+          cp js/*.js offline/js/
+          cp js/vendor/three.min.js offline/js/vendor/
+          cp css/style.css offline/css/
+          cp catalogue/shots/bookmark.png offline/守护纪念笺.png
+          cp assets/qr-card.png offline/扫码体验卡.png
+          echo '解压全部文件后，用电脑浏览器打开 index.html。无需安装，建议开启声音。手机可扫描随附体验卡在线访问。' > offline/使用说明.txt
+          cd catalogue
+          node - <<'JS'
+          const {chromium}=require('playwright');
+          (async()=>{
+           const b=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+           const p=await b.newPage({offline:true});await p.goto('file://'+require('path').resolve('../offline/index.html'));
+           await p.click('#curtain-enter-btn');await p.waitForSelector('#viewer-3d-mount canvas');
+           await p.click('#btn-bookmark');await p.waitForSelector('#bookmark-modal.open');
+           console.log('Offline verification',await p.title(),await p.locator('#bookmark-canvas').evaluate(c=>[c.width,c.height]));
+           await b.close();
+          })().catch(e=>{console.error(e);process.exit(1)})
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qisha-Offline
+          path: offline/
+          retention-days: 90
