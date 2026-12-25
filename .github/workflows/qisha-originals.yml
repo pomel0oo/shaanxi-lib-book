@@ -1,0 +1,37 @@
+name: Qisha catalogue originals
+on:
+  push:
+    branches: [film/qisha-90s]
+    paths: ['catalogue/capture.cjs', '.github/workflows/qisha-originals.yml']
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare print tools
+        working-directory: catalogue
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 install -y -qq fonts-noto-cjk zbar-tools >/dev/null
+          npm install --no-fund --no-audit sharp@0.34.3 playwright@1.55.0
+          npx playwright install chromium --only-shell
+      - name: Capture the workbench and original bookmark
+        working-directory: catalogue
+        run: |
+          node capture.cjs
+          echo CAPTURE_START
+          base64 -w 4096 captures.jpg
+          echo CAPTURE_END
+          zbarimg -q --raw shots/qr.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qisha-Originals
+          path: catalogue/shots
+          retention-days: 7
