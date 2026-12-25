@@ -56,15 +56,33 @@
     };
   }
 
-  function makeIrregularPath(ctx, cx, cy, rx, ry, seed, scale = 1.0) {
+  function buildHoleShape(seed) {
     const rnd = mulberry32(seed);
-    ctx.beginPath();
     const steps = 22;
+    const pts = [];
     for (let i = 0; i <= steps; i++) {
       const a = (i / steps) * Math.PI * 2;
       const wobble = 0.72 + rnd() * 0.42;
-      const px = cx + Math.cos(a) * rx * wobble * scale;
-      const py = cy + Math.sin(a) * ry * wobble * scale;
+      pts.push({ cosA: Math.cos(a) * wobble, sinA: Math.sin(a) * wobble });
+    }
+    return pts;
+  }
+
+  const HOLE_SHAPES = new Map();
+  HOLES.forEach((h) => {
+    HOLE_SHAPES.set(h.seed, buildHoleShape(h.seed));
+  });
+
+  function makeIrregularPath(ctx, cx, cy, rx, ry, seed, scale = 1.0) {
+    let pts = HOLE_SHAPES.get(seed);
+    if (!pts) {
+      pts = buildHoleShape(seed);
+      HOLE_SHAPES.set(seed, pts);
+    }
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const px = cx + pts[i].cosA * rx * scale;
+      const py = cy + pts[i].sinA * ry * scale;
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
@@ -113,6 +131,8 @@
       this.pulseCursorTimer = null;
       this.demoCursor = { x: W * 0.5, y: H * 0.5, active: false, pressing: false };
       this.stepLock = false;
+      this.textureDirty = true;
+      this.lastGuideFrame = 0;
 
       this.initDustLayer();
       this.emitState();
@@ -147,10 +167,15 @@
         d.fill();
       }
       this.dustGrid.fill(0);
+      this.textureDirty = true;
     }
 
     setShowGuides(flag) {
-      this.showGuides = Boolean(flag);
+      const next = Boolean(flag);
+      if (this.showGuides !== next) {
+        this.showGuides = next;
+        this.textureDirty = true;
+      }
     }
 
     getCreaseHealth() {
@@ -187,6 +212,7 @@
       this.sealStampAnim = 0;
       this.revealSweep = -1;
       this.stepLock = false;
+      this.textureDirty = true;
       this.initDustLayer();
       this.emitState();
     }
@@ -197,6 +223,7 @@
       const maxUnlocked = this.completed.filter(Boolean).length;
       if (target > maxUnlocked) return;
       this.step = target;
+      this.textureDirty = true;
       this.syncStepProgress();
       this.emitState();
     }
@@ -272,6 +299,7 @@
           this.pressProgress = Math.min(1.0, this.pressProgress + stepInc);
           this.onParticleEmit(x, y, "gold");
           if (this.audio) this.audio.playPressSmooth();
+          this.textureDirty = true;
           this.syncStepProgress();
           if (this.pressProgress >= 1.0) {
             this.onToast("红木压平定型完成 · 请轻点左下角朱印框或「执印落款」礼成");
@@ -313,6 +341,7 @@
 
       this.onParticleEmit(x, y, "dust");
       if (this.audio) this.audio.playBrushStroke();
+      this.textureDirty = true;
       this.syncStepProgress();
 
       if (this.progress >= 100 && !this.completed[0]) {
@@ -337,6 +366,7 @@
         this.onParticleEmit(x, y, "mist");
         if (this.audio) this.audio.playMistSpray();
       }
+      this.textureDirty = true;
       this.syncStepProgress();
       if (this.progress >= 100 && !this.completed[1]) {
         this.creaseHealth = CREASE_XS.map(() => 0);
@@ -390,6 +420,7 @@
       }
 
       if (changed) {
+        this.textureDirty = true;
         this.syncStepProgress();
         if (this.holes.every((h) => h.state === "smoothed")) {
           this.finishStep(2, "缺损已补齐 · 自动进入「四 · 压平钤印」");
@@ -464,6 +495,7 @@
       this.sealStampAnim = 0.01;
       this.revealSweep = 0;
       this.completed[3] = true;
+      this.textureDirty = true;
       if (this.audio) {
         this.audio.playSealStamp();
         setTimeout(() => this.audio.playGrandReveal(), 180);
@@ -481,6 +513,7 @@
     finishStep(idx, toastMsg) {
       this.completed[idx] = true;
       this.stepLock = true;
+      this.textureDirty = true;
       if (this.audio) this.audio.playStepComplete(idx);
       this.onToast(toastMsg);
       this.syncStepProgress();
@@ -488,6 +521,7 @@
       setTimeout(() => {
         this.step = idx + 1;
         this.stepLock = false;
+        this.textureDirty = true;
         this.emitState();
       }, 780);
     }
@@ -660,6 +694,21 @@
     }
 
     updateFrame(now) {
+      const hasDamp = this.dampSpots.length > 0;
+      const hasHoleAnim = this.holes.some((h) => h.state !== "open" && h.anim < 1);
+      const hasSealAnim = this.sealStamped && this.sealStampAnim < 1;
+      const hasReveal = this.revealSweep >= 0 && this.revealSweep <= 1.35;
+      const hasGuidePulse =
+        this.showGuides &&
+        ((this.step === 2 && this.holes.some((h) => h.state === "open")) ||
+          (this.step === 3 && this.pressProgress >= 0.99 && !this.sealStamped));
+
+      if (!this.textureDirty && !hasDamp && !hasHoleAnim && !hasSealAnim && !hasReveal) {
+        if (!hasGuidePulse) return false;
+        if (now - this.lastGuideFrame < 60) return false;
+        this.lastGuideFrame = now;
+      }
+
       const c = this.cleanCtx;
       c.clearRect(0, 0, W, H);
       c.drawImage(this.baseSutra, 0, 0);
@@ -702,6 +751,9 @@
         c.fillStyle = sg;
         c.fillRect(0, 0, W, H);
       }
+
+      this.textureDirty = false;
+      return true;
     }
   }
 
