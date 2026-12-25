@@ -62,6 +62,14 @@
         $("sidebar-percent").textContent = `${pct}%`;
         $("progress-fill").style.width = `${pct}%`;
       },
+      onActionLabelChange: (state) => {
+        const btn = $("btn-touch-act");
+        if (!btn) return;
+        btn.textContent = state.label;
+        btn.disabled = state.disabled;
+        btn.classList.toggle("seal", Boolean(state.readyToSeal));
+        btn.classList.toggle("primary", !state.readyToSeal);
+      },
       onComplete: () => {
         $("btn-open-bm-side").disabled = false;
         $("btn-auto-demo").disabled = true;
@@ -92,11 +100,18 @@
 
     function setMode(mode) {
       currentMode = mode === "inspect" ? "inspect" : "repair";
+      document.body.classList.toggle("mode-inspect", currentMode === "inspect");
       $("mode-repair-btn").classList.toggle("active", currentMode === "repair");
       $("mode-inspect-btn").classList.toggle("active", currentMode === "inspect");
       $("repair-overlay").classList.toggle("hidden", currentMode !== "repair");
       $("inspect-overlay").classList.toggle("hidden", currentMode !== "inspect");
+      const zoomBtn = $("btn-repair-zoom");
+      if (zoomBtn) {
+        zoomBtn.classList.remove("active");
+        zoomBtn.textContent = "放大细修";
+      }
       scene3d.setMode(currentMode);
+      setTimeout(() => scene3d.resize(), 40);
 
       if (currentMode === "inspect") {
         foldSlider.value = "62";
@@ -112,6 +127,63 @@
     // Mode toggle buttons
     $("mode-repair-btn").addEventListener("click", () => setMode("repair"));
     $("mode-inspect-btn").addEventListener("click", () => setMode("inspect"));
+
+    // Mobile repair zoom chip
+    const zoomBtn = $("btn-repair-zoom");
+    if (zoomBtn) {
+      zoomBtn.addEventListener("click", () => {
+        const zoomed = scene3d.toggleRepairZoom();
+        zoomBtn.classList.toggle("active", zoomed);
+        zoomBtn.textContent = zoomed ? "还原全景" : "放大细修";
+        showToast(zoomed ? "已推近案台 · 细修残洞与折痕更顺手" : "已还原经卷全景");
+      });
+    }
+
+    // Mobile collapsible notes drawer toggle
+    const mobileNotesBtn = $("btn-mobile-notes");
+    const sidebarEl = document.querySelector(".sidebar");
+    if (mobileNotesBtn && sidebarEl) {
+      mobileNotesBtn.addEventListener("click", () => {
+        const open = sidebarEl.classList.toggle("notes-open");
+        mobileNotesBtn.setAttribute("aria-expanded", String(open));
+        mobileNotesBtn.textContent = open ? "收起手记 ▾" : "修复手记 ▴";
+        setTimeout(() => scene3d.resize(), 40);
+      });
+    }
+
+    // Tactile craft button: tap or press-and-hold (Step 2 & final seal are single-tap safe)
+    const touchActBtn = $("btn-touch-act");
+    if (touchActBtn) {
+      let holdTimer = null;
+      const stopHold = () => {
+        if (holdTimer) {
+          clearInterval(holdTimer);
+          holdTimer = null;
+        }
+      };
+      touchActBtn.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        if (touchActBtn.disabled) return;
+        if (currentMode !== "repair") setMode("repair");
+        stopHold();
+        const isSingleTapStep = workbench.step === 2 || (workbench.step === 3 && workbench.pressProgress >= 1.0);
+        workbench.performStepPulse();
+        if (!isSingleTapStep) {
+          holdTimer = setInterval(() => {
+            if (touchActBtn.disabled || workbench.stepLock || workbench.step === 2 || (workbench.step === 3 && workbench.pressProgress >= 1.0)) {
+              stopHold();
+              return;
+            }
+            workbench.performStepPulse();
+          }, 140);
+        }
+      });
+      ["pointerup", "pointerleave", "pointercancel"].forEach((evt) => {
+        touchActBtn.addEventListener(evt, stopHold);
+      });
+      window.addEventListener("pointerup", stopHold);
+      window.addEventListener("pointercancel", stopHold);
+    }
 
     // Quick raking light button in repair mode
     $("btn-repair-raking").addEventListener("click", () => {
