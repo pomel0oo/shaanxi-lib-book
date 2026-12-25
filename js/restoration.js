@@ -80,6 +80,7 @@
       this.onToast = opts.onToast || (() => {});
       this.onParticleEmit = opts.onParticleEmit || (() => {});
       this.onSealStamped = opts.onSealStamped || (() => {});
+      this.onActionLabelChange = opts.onActionLabelChange || (() => {});
 
       this.baseSutra = window.QishaSutraRenderer.renderRestoredSutraLeaf();
 
@@ -109,6 +110,7 @@
       this.revealSweep = -1;
 
       this.demoTimer = null;
+      this.pulseCursorTimer = null;
       this.demoCursor = { x: W * 0.5, y: H * 0.5, active: false, pressing: false };
       this.stepLock = false;
 
@@ -199,6 +201,24 @@
       this.emitState();
     }
 
+    getTouchActionState() {
+      if (this.completed.every(Boolean)) {
+        return { label: "修复已礼成", readyToSeal: false, disabled: true };
+      }
+      if (this.step === 0) return { label: "执笔拂尘", readyToSeal: false, disabled: false };
+      if (this.step === 1) return { label: "轻雾润折", readyToSeal: false, disabled: false };
+      if (this.step === 2) {
+        return {
+          label: this.holes.some((h) => h.state === "placed") ? "排笔溜口" : "竹镊补缺",
+          readyToSeal: false,
+          disabled: false
+        };
+      }
+      return this.pressProgress < 1.0
+        ? { label: "镇纸压平", readyToSeal: false, disabled: false }
+        : { label: "执印落款", readyToSeal: true, disabled: false };
+    }
+
     syncStepProgress() {
       if (this.step === 0) {
         const cleaned = this.dustGrid.reduce((a, b) => a + b, 0);
@@ -213,6 +233,7 @@
         this.progress = this.sealStamped ? 100 : Math.min(72, Math.round(this.pressProgress * 72));
       }
       this.onProgress(this.progress);
+      this.onActionLabelChange(this.getTouchActionState());
     }
 
     emitState() {
@@ -220,51 +241,53 @@
       this.syncStepProgress();
     }
 
-    interactAt(x, y, isClick, isDragging) {
+    interactAt(x, y, isClick, isDragging, isTouch = false) {
       if (this.stepLock) return;
       if (this.audio && (isClick || isDragging)) this.audio.ensure();
 
       if (this.step === 0 && !this.completed[0]) {
         // Gentle sweep works on hover or drag for effortless feel
-        this.sweepDust(x, y);
+        this.sweepDust(x, y, isTouch);
       } else if (this.step === 1 && !this.completed[1] && (isClick || isDragging)) {
-        this.hydrateCreases(x, y);
+        this.hydrateCreases(x, y, isTouch);
       } else if (this.step === 2 && !this.completed[2]) {
         if (isClick || isDragging || this.holes.some((h) => h.state === "placed")) {
-          this.interactHole(x, y, isClick);
+          this.interactHole(x, y, isClick, isTouch);
         }
       } else if (this.step === 3 && !this.sealStamped) {
+        const margin = isTouch ? 115 : 42;
         if (this.pressProgress >= 0.99 && isClick) {
           if (
-            x >= SEAL_BOX.x - 32 &&
-            x <= SEAL_BOX.x + SEAL_BOX.size + 32 &&
-            y >= SEAL_BOX.y - 32 &&
-            y <= SEAL_BOX.y + SEAL_BOX.size + 32
+            x >= SEAL_BOX.x - margin &&
+            x <= SEAL_BOX.x + SEAL_BOX.size + margin &&
+            y >= SEAL_BOX.y - margin &&
+            y <= SEAL_BOX.y + SEAL_BOX.size + margin
           ) {
             this.stampFinalSeal();
             return;
           }
         }
         if (this.pressProgress < 1.0 && (isClick || isDragging)) {
-          this.pressProgress = Math.min(1.0, this.pressProgress + (isClick ? 0.14 : 0.055));
+          const stepInc = isTouch ? (isClick ? 0.18 : 0.085) : (isClick ? 0.14 : 0.055);
+          this.pressProgress = Math.min(1.0, this.pressProgress + stepInc);
           this.onParticleEmit(x, y, "gold");
           if (this.audio) this.audio.playPressSmooth();
           this.syncStepProgress();
           if (this.pressProgress >= 1.0) {
-            this.onToast("红木压平定型完成 · 请轻点左下角朱印框落印礼成");
+            this.onToast("红木压平定型完成 · 请轻点左下角朱印框或「执印落款」礼成");
           }
         }
       }
     }
 
-    sweepDust(x, y) {
+    sweepDust(x, y, isTouch = false) {
       const d = this.dustCtx;
       d.save();
       d.globalCompositeOperation = "destination-out";
-      const fanW = 94;
+      const fanW = isTouch ? 124 : 94;
       for (let i = -5; i <= 5; i++) {
         const ox = i * (fanW / 11);
-        const r = 18 + (i % 2 === 0 ? 5 : 2);
+        const r = (isTouch ? 24 : 18) + (i % 2 === 0 ? 5 : 2);
         const rg = d.createRadialGradient(x + ox, y, 2, x + ox, y, r * 1.6);
         rg.addColorStop(0, "rgba(0,0,0,0.95)");
         rg.addColorStop(1, "rgba(0,0,0,0)");
@@ -277,11 +300,12 @@
 
       const cw = W / 20;
       const ch = H / 12;
+      const gridRad = isTouch ? 106 : 76;
       for (let gy = 0; gy < 12; gy++) {
         for (let gx = 0; gx < 20; gx++) {
           const cx = (gx + 0.5) * cw;
           const cy = (gy + 0.5) * ch;
-          if (Math.hypot((cx - x) * 0.82, cy - y) < 76) {
+          if (Math.hypot((cx - x) * 0.82, cy - y) < gridRad) {
             this.dustGrid[gy * 20 + gx] = 1;
           }
         }
@@ -296,11 +320,13 @@
       }
     }
 
-    hydrateCreases(x, y) {
+    hydrateCreases(x, y, isTouch = false) {
       let touched = false;
+      const prox = isTouch ? 144 : 96;
+      const dec = isTouch ? 0.16 : 0.11;
       CREASE_XS.forEach((cx, i) => {
-        if (Math.abs(x - cx) < 96 && this.creaseHealth[i] > 0) {
-          this.creaseHealth[i] = Math.max(0, this.creaseHealth[i] - 0.11);
+        if (Math.abs(x - cx) < prox && this.creaseHealth[i] > 0) {
+          this.creaseHealth[i] = Math.max(0, this.creaseHealth[i] - dec);
           touched = true;
         }
       });
@@ -318,20 +344,21 @@
       }
     }
 
-    interactHole(x, y, isClick) {
+    interactHole(x, y, isClick, isTouch = false) {
       let changed = false;
-      this.holes.forEach((h) => {
-        const hit = Math.hypot(x - h.x, y - h.y) < Math.max(h.rx, h.ry) + 42;
-        if (!hit) return;
+      const extra = isTouch ? 125 : 52;
+
+      const applyToHole = (h) => {
         if (h.state === "open" && isClick) {
           h.state = "placed";
           h.anim = 0.01;
           changed = true;
           if (this.audio) this.audio.playPaperPatch();
           this.onParticleEmit(h.x, h.y, "gold");
-          this.onToast("补纸已落位 · 再轻扫补纸完成「浆糊溜口」抚平");
+          this.onToast("补纸已落位 · 再轻扫或点「排笔溜口」抚平");
         } else if (h.state === "placed") {
-          h.paste = Math.min(1, h.paste + (isClick ? 0.48 : 0.26));
+          const pasteInc = isTouch ? (isClick ? 0.54 : 0.34) : (isClick ? 0.48 : 0.26);
+          h.paste = Math.min(1, h.paste + pasteInc);
           changed = true;
           if (this.audio) this.audio.playBrushStroke();
           if (h.paste >= 1) {
@@ -340,11 +367,93 @@
             if (this.audio) this.audio.playPaperPatch();
           }
         }
-      });
+      };
+
+      if (isTouch && isClick) {
+        let best = null;
+        let bestDist = Infinity;
+        this.holes.forEach((h) => {
+          if (h.state === "smoothed") return;
+          const dist = Math.hypot(x - h.x, y - h.y);
+          if (dist < Math.max(h.rx, h.ry) + extra && dist < bestDist) {
+            best = h;
+            bestDist = dist;
+          }
+        });
+        if (best) applyToHole(best);
+      } else {
+        this.holes.forEach((h) => {
+          const hit = Math.hypot(x - h.x, y - h.y) < Math.max(h.rx, h.ry) + extra;
+          if (!hit) return;
+          applyToHole(h);
+        });
+      }
+
       if (changed) {
         this.syncStepProgress();
         if (this.holes.every((h) => h.state === "smoothed")) {
           this.finishStep(2, "缺损已补齐 · 自动进入「四 · 压平钤印」");
+        }
+      }
+    }
+
+    performStepPulse() {
+      this.stopDemo();
+      if (this.audio) this.audio.ensure();
+      if (this.stepLock || this.completed.every(Boolean)) return;
+
+      clearTimeout(this.pulseCursorTimer);
+      this.demoCursor.active = true;
+      this.demoCursor.pressing = true;
+      this.pulseCursorTimer = setTimeout(() => {
+        if (!this.demoTimer) {
+          this.demoCursor.active = false;
+          this.demoCursor.pressing = false;
+        }
+      }, 380);
+
+      if (this.step === 0 && !this.completed[0]) {
+        const cw = W / 20;
+        const ch = H / 12;
+        let targetIdx = -1;
+        for (let i = 0; i < this.dustGrid.length; i++) {
+          if (this.dustGrid[i] === 0) {
+            targetIdx = i;
+            break;
+          }
+        }
+        const x = targetIdx >= 0 ? ((targetIdx % 20) + 0.5) * cw : Math.random() * W;
+        const y = targetIdx >= 0 ? (Math.floor(targetIdx / 20) + 0.5) * ch : Math.random() * H;
+        this.demoCursor.x = x;
+        this.demoCursor.y = y;
+        this.sweepDust(x, y, true);
+      } else if (this.step === 1 && !this.completed[1]) {
+        let idx = this.creaseHealth.findIndex((hp) => hp > 0.01);
+        if (idx < 0) idx = 0;
+        const cx = CREASE_XS[idx];
+        const cy = 240 + Math.random() * 280;
+        this.demoCursor.x = cx;
+        this.demoCursor.y = cy;
+        this.hydrateCreases(cx, cy, true);
+        if (!this.completed[1]) this.hydrateCreases(cx, cy + 40, true);
+      } else if (this.step === 2 && !this.completed[2]) {
+        const target = this.holes.find((h) => h.state === "placed") || this.holes.find((h) => h.state === "open");
+        if (target) {
+          this.demoCursor.x = target.x;
+          this.demoCursor.y = target.y;
+          this.interactHole(target.x, target.y, true, true);
+        }
+      } else if (this.step === 3 && !this.sealStamped) {
+        if (this.pressProgress < 1.0) {
+          const x = 280 + this.pressProgress * 640;
+          const y = 380;
+          this.demoCursor.x = x;
+          this.demoCursor.y = y;
+          this.interactAt(x, y, true, true, true);
+        } else {
+          this.demoCursor.x = SEAL_BOX.x + SEAL_BOX.size / 2;
+          this.demoCursor.y = SEAL_BOX.y + SEAL_BOX.size / 2;
+          this.stampFinalSeal();
         }
       }
     }
