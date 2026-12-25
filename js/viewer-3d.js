@@ -65,6 +65,14 @@
       this.rafId = null;
       this.failed = false;
 
+      this.repairZoomed = false;
+      this.activePointers = new Map();
+      this.pinch = { active: false, dist: 0, mx: 0, my: 0 };
+      this.toolLingerUntil = 0;
+      this.lastPortrait = null;
+      this.lastAspect = null;
+      this.sutraPlane = null;
+
       this.init();
     }
 
@@ -80,11 +88,14 @@
 
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x2a2119);
-        this.scene.fog = new THREE.Fog(0x2a2119, 12, 24);
+        this.scene.fog = new THREE.Fog(0x2a2119, 20, 38);
 
-        this.camera = new THREE.PerspectiveCamera(36, w / h, 0.1, 45);
+        this.camera = new THREE.PerspectiveCamera(36, w / h, 0.1, 60);
         this.raycaster = new THREE.Raycaster();
         this.pointerNDC = new THREE.Vector2(-10, -10);
+        this.sutraPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.08);
+        this.lastPortrait = this.isPortrait();
+        this.lastAspect = w / h;
 
         this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -135,7 +146,7 @@
       this.hemiLight = new THREE.HemisphereLight(0xfff1d8, 0x3b2c20, 0.58);
       this.scene.add(this.hemiLight);
 
-      this.keyLight = new THREE.SpotLight(0xffe9c2, 1.95, 24, Math.PI / 3.2, 0.48, 1.15);
+      this.keyLight = new THREE.SpotLight(0xffe9c2, 1.95, 28, Math.PI / 3.2, 0.48, 1.15);
       this.keyLight.position.set(3.8, 6.8, 4.2);
       this.keyLight.castShadow = true;
       this.keyLight.shadow.mapSize.width = 2048;
@@ -459,28 +470,72 @@
       return pt;
     }
 
+    isPortrait() {
+      return Boolean(this.camera && this.camera.aspect < 0.95);
+    }
+
+    computeFitRadius(baseRadius, spanWidth) {
+      const targetFov = this.isPortrait() ? 44 : 36;
+      if (this.camera && this.camera.fov !== targetFov) {
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
+      }
+      if (!this.isPortrait()) return baseRadius;
+      const tanHalfV = Math.tan(window.THREE.MathUtils.degToRad(this.camera.fov / 2));
+      const tanHalfH = tanHalfV * Math.max(0.35, this.camera.aspect);
+      return Math.max(baseRadius, (spanWidth * 0.54) / tanHalfH);
+    }
+
+    applyModeCamera() {
+      if (!this.camera) return;
+      if (this.mode === "repair") {
+        const baseR = this.computeFitRadius(8.6, 6.55);
+        this.bookPose.tRx = -Math.PI / 2;
+        this.bookPose.tY = 0.08;
+        this.orbit.tTheta = 0.0;
+        this.orbit.tPhi = this.isPortrait() ? 0.44 : 0.56;
+        this.orbit.tRadius = this.repairZoomed ? Math.max(5.8, baseR * 0.62) : baseR;
+        this.orbit.tTargetY = this.isPortrait() ? -0.10 : -0.22;
+      } else {
+        if (this.targetFoldOpen > 0.88) {
+          this.bookPose.tRx = -Math.PI / 2;
+          this.bookPose.tY = 0.08;
+          this.orbit.tPhi = this.isPortrait() ? 0.50 : 0.62;
+          this.orbit.tTargetY = -0.10;
+          this.orbit.tRadius = this.computeFitRadius(8.6, 6.55);
+        } else {
+          this.bookPose.tRx = -0.05;
+          this.bookPose.tY = 1.66;
+          this.orbit.tPhi = 1.06;
+          this.orbit.tTargetY = 1.56;
+          this.orbit.tRadius = this.targetFoldOpen < 0.15
+            ? this.computeFitRadius(6.8, 2.8)
+            : this.computeFitRadius(8.2, 4.9);
+        }
+      }
+    }
+
+    toggleRepairZoom() {
+      if (this.mode !== "repair") return false;
+      this.repairZoomed = !this.repairZoomed;
+      this.applyModeCamera();
+      return this.repairZoomed;
+    }
+
     setMode(mode) {
       this.mode = mode === "inspect" ? "inspect" : "repair";
       this.workbench.setShowGuides(this.mode === "repair");
       if (this.mode === "repair") {
         this.targetFoldOpen = 1.0;
-        this.bookPose.tRx = -Math.PI / 2;
-        this.bookPose.tY = 0.08;
-        this.orbit.tTheta = 0.0;
-        this.orbit.tPhi = 0.56;
-        this.orbit.tRadius = 8.6;
-        this.orbit.tTargetY = -0.22;
         this.autoSpin = false;
+        this.applyModeCamera();
         this.renderer.domElement.style.cursor = "default";
       } else {
+        this.repairZoomed = false;
         this.toolAnchor.visible = false;
-        this.bookPose.tRx = -0.05;
-        this.bookPose.tY = 1.66;
         this.targetFoldOpen = 0.62;
         this.orbit.tTheta = 0.36;
-        this.orbit.tPhi = 1.06;
-        this.orbit.tRadius = 8.2;
-        this.orbit.tTargetY = 1.56;
+        this.applyModeCamera();
         this.renderer.domElement.style.cursor = "grab";
       }
     }
@@ -488,19 +543,7 @@
     setFoldPreset(val) {
       this.targetFoldOpen = Math.max(0, Math.min(1, Number(val)));
       if (this.mode === "inspect") {
-        if (this.targetFoldOpen > 0.88) {
-          this.bookPose.tRx = -Math.PI / 2;
-          this.bookPose.tY = 0.08;
-          this.orbit.tPhi = 0.62;
-          this.orbit.tTargetY = -0.10;
-          this.orbit.tRadius = 8.6;
-        } else {
-          this.bookPose.tRx = -0.05;
-          this.bookPose.tY = 1.66;
-          this.orbit.tPhi = 1.06;
-          this.orbit.tTargetY = 1.56;
-          this.orbit.tRadius = this.targetFoldOpen < 0.15 ? 6.8 : 8.2;
-        }
+        this.applyModeCamera();
       }
     }
 
@@ -539,32 +582,83 @@
       this.sealStampBounce = 1.0;
     }
 
-    raycastBook(clientX, clientY) {
+    raycastBook(clientX, clientY, allowPlaneFallback = false) {
       const rect = this.renderer.domElement.getBoundingClientRect();
       this.pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       this.pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       this.raycaster.setFromCamera(this.pointerNDC, this.camera);
       const hits = this.raycaster.intersectObjects(this.panelMeshes, false);
-      if (!hits.length) return null;
-      const hit = hits[0];
-      const pi = hit.object.userData.panelIndex;
-      if (pi === undefined || !hit.uv) return null;
-      // BoxGeometry front face UV maps [0..1] across panel width
-      const cx = ((pi + hit.uv.x) / PANELS) * 1200;
-      const cy = (1 - hit.uv.y) * 760;
-      return { point: hit.point, cx, cy };
+      if (hits.length) {
+        const hit = hits[0];
+        const pi = hit.object.userData.panelIndex;
+        if (pi !== undefined && hit.uv) {
+          // BoxGeometry front face UV maps [0..1] across panel width
+          const cx = ((pi + hit.uv.x) / PANELS) * 1200;
+          const cy = (1 - hit.uv.y) * 760;
+          return { point: hit.point, cx, cy };
+        }
+      }
+      if (allowPlaneFallback && this.mode === "repair" && this.sutraPlane && this.bookRoot) {
+        const pt = new window.THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.sutraPlane, pt)) {
+          this.bookRoot.updateMatrixWorld(true);
+          const inv = new window.THREE.Matrix4().copy(this.bookRoot.matrixWorld).invert();
+          const local = pt.clone().applyMatrix4(inv);
+          if (
+            local.x >= -0.65 &&
+            local.x <= TOTAL_W + 0.65 &&
+            local.y >= -PANEL_H / 2 - 0.65 &&
+            local.y <= PANEL_H / 2 + 0.65
+          ) {
+            const cx = Math.max(0, Math.min(1200, (local.x / TOTAL_W) * 1200));
+            const cy = Math.max(0, Math.min(760, (0.5 - local.y / PANEL_H) * 760));
+            return { point: pt, cx, cy };
+          }
+        }
+      }
+      return null;
+    }
+
+    getPinchMetrics() {
+      const pts = Array.from(this.activePointers.values());
+      if (pts.length < 2) return null;
+      const a = pts[0];
+      const b = pts[1];
+      return {
+        dist: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        mx: (a.x + b.x) * 0.5,
+        my: (a.y + b.y) * 0.5
+      };
     }
 
     bindEvents() {
       const dom = this.renderer.domElement;
 
       dom.addEventListener("pointerdown", (e) => {
+        this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+        if (e.pointerType === "touch" && dom.setPointerCapture) {
+          try { dom.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+
+        if (this.activePointers.size >= 2) {
+          this.pointerDownOnBook = false;
+          this.orbit.dragging = false;
+          const m = this.getPinchMetrics();
+          if (m) {
+            this.pinch = { active: true, dist: m.dist, mx: m.mx, my: m.my };
+          }
+          return;
+        }
+
         if (this.mode === "repair") {
-          const hit = this.raycastBook(e.clientX, e.clientY);
+          const isTouch = e.pointerType === "touch";
+          const hit = this.raycastBook(e.clientX, e.clientY, isTouch);
           if (hit) {
             this.pointerDownOnBook = true;
+            this.hoveringSutra = true;
+            this.toolLingerUntil = performance.now() + 550;
             this.lastHitWorld = hit.point.clone();
-            this.workbench.interactAt(hit.cx, hit.cy, true, true);
+            this.workbench.interactAt(hit.cx, hit.cy, true, true, isTouch);
             return;
           }
         }
@@ -575,6 +669,26 @@
       });
 
       window.addEventListener("pointermove", (e) => {
+        if (this.activePointers.has(e.pointerId)) {
+          this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+        }
+
+        if (this.activePointers.size >= 2) {
+          const m = this.getPinchMetrics();
+          if (m && this.pinch.active) {
+            const dDist = m.dist - this.pinch.dist;
+            const dMx = m.mx - this.pinch.mx;
+            const dMy = m.my - this.pinch.my;
+            this.orbit.tRadius = Math.max(3.2, Math.min(16.8, this.orbit.tRadius - dDist * 0.032));
+            this.orbit.tTheta -= dMx * 0.0055;
+            this.orbit.tPhi = Math.max(0.30, Math.min(1.50, this.orbit.tPhi - dMy * 0.0045));
+            this.pinch.dist = m.dist;
+            this.pinch.mx = m.mx;
+            this.pinch.my = m.my;
+          }
+          return;
+        }
+
         if (this.orbit.dragging) {
           const dx = e.clientX - this.orbit.lastX;
           const dy = e.clientY - this.orbit.lastY;
@@ -584,33 +698,49 @@
           this.orbit.tPhi = Math.max(0.32, Math.min(1.50, this.orbit.tPhi - dy * 0.006));
           return;
         }
+
         if (this.mode === "repair") {
-          const hit = this.raycastBook(e.clientX, e.clientY);
+          const isTouch = e.pointerType === "touch";
+          if (isTouch && !this.pointerDownOnBook) return;
+          const hit = this.raycastBook(e.clientX, e.clientY, isTouch);
           if (hit) {
             this.hoveringSutra = true;
+            this.toolLingerUntil = performance.now() + 450;
             if (this.lastHitWorld) {
               this.pointerVel.x = hit.point.x - this.lastHitWorld.x;
               this.pointerVel.z = hit.point.z - this.lastHitWorld.z;
             }
             this.lastHitWorld = hit.point.clone();
-            dom.style.cursor = "none";
-            this.workbench.interactAt(hit.cx, hit.cy, false, this.pointerDownOnBook);
-          } else {
+            if (!isTouch) dom.style.cursor = "none";
+            this.workbench.interactAt(hit.cx, hit.cy, false, this.pointerDownOnBook, isTouch);
+          } else if (!isTouch) {
             this.hoveringSutra = false;
             dom.style.cursor = "grab";
           }
         }
       });
 
-      window.addEventListener("pointerup", () => {
-        this.pointerDownOnBook = false;
-        this.orbit.dragging = false;
-        if (this.mode === "inspect") dom.style.cursor = "grab";
-      });
+      const handlePointerEnd = (e) => {
+        this.activePointers.delete(e.pointerId);
+        if (this.activePointers.size < 2) {
+          this.pinch.active = false;
+        }
+        if (this.activePointers.size === 0) {
+          this.pointerDownOnBook = false;
+          this.orbit.dragging = false;
+          if (e.pointerType === "touch") {
+            this.hoveringSutra = false;
+          }
+          if (this.mode === "inspect") dom.style.cursor = "grab";
+        }
+      };
+
+      window.addEventListener("pointerup", handlePointerEnd);
+      window.addEventListener("pointercancel", handlePointerEnd);
 
       dom.addEventListener("wheel", (e) => {
         e.preventDefault();
-        this.orbit.tRadius = Math.max(3.6, Math.min(10.8, this.orbit.tRadius + e.deltaY * 0.004));
+        this.orbit.tRadius = Math.max(3.2, Math.min(16.8, this.orbit.tRadius + e.deltaY * 0.004));
       }, { passive: false });
     }
 
@@ -633,10 +763,26 @@
         }
       });
 
-      // Center horizontally around origin
-      const span = TOTAL_W * (0.14 + 0.86 * openAmount);
-      this.bookRoot.position.x = -span * (this.mode === "repair" ? 0.50 : 0.43);
+      // True center-of-geometry so zigzag accordion stays dead-center at every fold angle (X and Z)
+      let lx = 0;
+      let lz = 0;
+      let angle = 0;
+      let sumX = 0;
+      let sumZ = 0;
+      for (let i = 0; i < PANELS; i++) {
+        angle += this.pivots[i].rotation.y;
+        const dx = Math.cos(angle) * PANEL_W;
+        const dz = -Math.sin(angle) * PANEL_W;
+        sumX += lx + dx * 0.5;
+        sumZ += lz + dz * 0.5;
+        lx += dx;
+        lz += dz;
+      }
+      const cx = sumX / PANELS;
+      const cz = sumZ / PANELS;
+      this.bookRoot.position.x = -cx;
       this.bookRoot.position.y = this.bookPose.y;
+      this.bookRoot.position.z = this.mode === "repair" ? 0 : -cz * Math.cos(this.bookPose.rx);
       this.bookRoot.rotation.x = this.bookPose.rx;
     }
 
@@ -653,7 +799,7 @@
       if (demo.active) {
         pos = this.canvasToWorld(demo.x, demo.y);
         pressing = demo.pressing;
-      } else if (this.hoveringSutra && this.lastHitWorld) {
+      } else if ((this.hoveringSutra || performance.now() < this.toolLingerUntil) && this.lastHitWorld) {
         pos = this.lastHitWorld;
       }
 
@@ -667,7 +813,7 @@
         g.visible = k === toolType;
       });
 
-      const pressOffset = pressing ? 0.01 : 0.14;
+      const pressOffset = this.isPortrait() ? (pressing ? 0.03 : 0.15) : (pressing ? 0.01 : 0.14);
       const bounceOffset = toolType === "seal" ? this.sealStampBounce * 0.18 : 0;
       this.sealStampBounce = Math.max(0, this.sealStampBounce - 0.08);
       this.toolAnchor.position.set(pos.x, pos.y + pressOffset + (toolType === "seal" ? 0.02 - bounceOffset * 0.5 : 0), pos.z);
@@ -680,9 +826,16 @@
       if (!this.renderer || !this.camera) return;
       const w = Math.max(240, this.container.clientWidth);
       const h = Math.max(200, this.container.clientHeight);
-      this.camera.aspect = w / h;
+      const nextAspect = w / h;
+      this.camera.aspect = nextAspect;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
+      const nowPortrait = this.isPortrait();
+      if (this.lastPortrait !== nowPortrait || this.lastAspect === null || Math.abs(this.lastAspect - nextAspect) > 0.05) {
+        this.lastPortrait = nowPortrait;
+        this.lastAspect = nextAspect;
+        this.applyModeCamera();
+      }
     }
 
     animate(now) {
